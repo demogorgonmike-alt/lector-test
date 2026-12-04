@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Lector Test">
+<meta name="theme-color" content="#000000">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="stylesheet" href="style.css">
+<title>Lector Test</title>
+</head>
+<body>
+
+<main id="app">
+  <!-- IZQUIERDA: cámara entera, sin recortar -->
+  <section id="camPane">
+    <video id="video" playsinline muted autoplay></video>
+    <div id="status" class="pill">Listo</div>
+    <div id="controls">
+      <button id="btnSettings" class="btn" aria-label="Ajustes">⚙︎</button>
+      <button id="btnAuto" class="btn tog" aria-label="Lectura automática">AUTO</button>
+      <button id="btnRead" class="btn shutter" aria-label="Leer ahora"></button>
+      <button id="btnFreeze" class="btn tog" aria-label="Congelar imagen">❚❚</button>
+    </div>
+  </section>
+
+  <!-- DERECHA: texto — pregunta arriba, respuesta abajo -->
+  <section id="textPane">
+    <div id="current">
+      <div class="empty">Apunta la cámara a una pregunta tipo test.<br>La respuesta aparecerá aquí.</div>
+    </div>
+    <details id="historyBox">
+      <summary>Historial (<span id="histCount">0</span>)</summary>
+      <div id="history"></div>
+      <button id="btnClear" class="link">Borrar historial</button>
+    </details>
+  </section>
+</main>
+
+<!-- Pantalla de inicio -->
+<div id="start">
+  <div class="logo">✕</div>
+  <h1>Lector Test</h1>
+  <p>Pon el móvil en horizontal. A la izquierda verás la cámara y a la derecha la pregunta con su respuesta.</p>
+  <button id="btnStart" class="primary">Iniciar cámara</button>
+  <p id="startErr" class="err"></p>
+</div>
+
+<!-- Ajustes -->
+<div id="settings" class="modal">
+  <div class="sheet">
+    <h2>Ajustes</h2>
+    <label>API key de Anthropic
+      <input id="inKey" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="sk-ant-...">
+    </label>
+    <p class="hint">Se guarda solo en este móvil. Consíguela en console.anthropic.com → API Keys.</p>
+    <div class="two">
+      <label>Modelo que lee (rápido)
+        <input id="inReader" list="models" autocapitalize="off" spellcheck="false">
+      </label>
+      <label>Modelo que razona (listo)
+        <input id="inSolver" list="models" autocapitalize="off" spellcheck="false">
+      </label>
+    </div>
+    <datalist id="models">
+      <option value="claude-haiku-5-5">
+      <option value="claude-sonnet-5-5">
+      <option value="claude-opus-5-5">
+    </datalist>
+    <div class="row-btns">
+      <button id="btnCloseSettings" class="secondary">Cancelar</button>
+      <button id="btnSaveSettings" class="primary">Guardar</button>
+    </div>
+  </div>
+</div>
+
+<script src="app.js"></script>
+</body>
+</html>
