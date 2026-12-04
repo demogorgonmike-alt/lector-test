@@ -10,7 +10,7 @@
 <meta name="theme-color" content="#000000">
 <link rel="apple-touch-icon" href="icon-180.png">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=2">
 <title>Lector Test</title>
 </head>
 <body>
@@ -66,6 +66,17 @@
         <input id="inSolver" list="models" autocapitalize="off" spellcheck="false">
       </label>
     </div>
+    <label>Esfuerzo de razonamiento
+      <select id="inEffort">
+        <option value="">Por defecto del modelo</option>
+        <option value="low">Bajo (rápido)</option>
+        <option value="medium">Medio</option>
+        <option value="high">Alto (recomendado)</option>
+        <option value="xhigh">Muy alto</option>
+        <option value="max">Máximo (lento)</option>
+      </select>
+    </label>
+    <p class="hint">Más esfuerzo = más acierto, pero tarda más y cuesta más por pregunta.</p>
     <datalist id="models">
       <option value="claude-haiku-5-5">
       <option value="claude-sonnet-5-5">
@@ -78,6 +89,6 @@
   </div>
 </div>
 
-<script src="app.js"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>

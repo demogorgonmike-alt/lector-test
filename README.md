@@ -5,7 +5,7 @@ App web para iPhone (en horizontal): a la izquierda se ve la cámara entera y a 
 ## Cómo funciona
 1. Cuando la imagen está quieta y ha cambiado, un modelo rápido (Claude Haiku) **lee** las preguntas de la foto, sin responderlas.
 2. Si una pregunta **ya está respondida**, se enseña la respuesta guardada y no se vuelve a razonar.
-3. Si es nueva, un modelo más listo (Claude Sonnet) la **razona** y elige la opción correcta.
+3. Si es nueva, un modelo más listo (Claude Opus 5.5 con esfuerzo alto) la **razona** y elige la opción correcta.
 4. Si la cámara no se mueve, no se hacen peticiones.
 
 Botones: ⚙︎ ajustes · AUTO lectura automática · ⚪ leer ahora · ❚❚ congelar imagen.

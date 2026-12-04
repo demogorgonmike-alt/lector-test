@@ -113,9 +113,14 @@ function main() {
   const cfg = {
     apiKey: LS.get('apiKey', ''),
     reader: LS.get('reader', 'claude-haiku-5-5'),
-    solver: LS.get('solver', 'claude-sonnet-5-5'),
+    solver: LS.get('solver', 'claude-opus-5-5'),
+    effort: LS.get('effort', 'high'),
     auto: LS.get('auto', '1') === '1',
   };
+  if (LS.get('cfgv', '') !== '2') { // v2: el que razona pasa a Opus 5.5 con esfuerzo alto
+    cfg.solver = 'claude-opus-5-5'; cfg.effort = 'high';
+    LS.set('solver', cfg.solver); LS.set('effort', cfg.effort); LS.set('cfgv', '2');
+  }
 
   const st = {
     running: false, frozen: false, reading: false,
@@ -151,14 +156,44 @@ function main() {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
       throw new Error('Este navegador no permite usar la cámara (abre la web con Safari y https).');
     if (st.stream) st.stream.getTracks().forEach(t => t.stop());
-    st.stream = await navigator.mediaDevices.getUserMedia({
-      audio: false,
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } },
-    });
+    // De más exigente a más simple: la app instalada en iOS a veces rechaza las restricciones de resolución
+    const tries = [
+      { audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } } },
+      { audio: false, video: { facingMode: 'environment' } },
+      { audio: false, video: true },
+    ];
+    let lastErr = null;
+    st.stream = null;
+    for (const c of tries) {
+      try { st.stream = await navigator.mediaDevices.getUserMedia(c); break; }
+      catch (e) { lastErr = e; if (e && (e.name === 'NotAllowedError' || e.name === 'SecurityError')) break; }
+    }
+    if (!st.stream) throw lastErr || new Error('No se pudo abrir la cámara');
+    video.muted = true;
+    video.setAttribute('muted', '');
+    video.setAttribute('playsinline', '');
+    video.setAttribute('webkit-playsinline', '');
     video.srcObject = st.stream;
-    await video.play();
     st.running = true;
+    try { await video.play(); }
+    catch (e) { // la cámara SÍ está abierta; solo falta un toque para reproducir
+      setStatus('Toca la imagen para ver la cámara', 'err');
+      const once = () => { video.play().catch(() => { }); setStatus('Listo · apunta a una pregunta', 'ok'); };
+      $('#camPane').addEventListener('click', once, { once: true });
+    }
     keepAwake();
+  }
+  function cameraErrorText(e) {
+    const name = (e && e.name) || '';
+    const standalone = navigator.standalone || matchMedia('(display-mode: standalone)').matches;
+    if (name === 'NotAllowedError' || name === 'SecurityError')
+      return 'Permiso de cámara denegado. En el iPhone ve a Ajustes › Apps › Safari › Cámara y pon «Preguntar» o «Permitir».' +
+        (standalone ? ' Después borra el icono de la pantalla de inicio y vuelve a añadirlo desde Safari.' : '');
+    if (name === 'NotReadableError' || name === 'AbortError')
+      return 'La cámara está ocupada por otra app (o por Safari). Cierra las demás apps que usen la cámara y pulsa de nuevo.';
+    if (name === 'NotFoundError' || name === 'OverconstrainedError')
+      return 'No se encontró ninguna cámara compatible.';
+    return 'No se pudo abrir la cámara.';
   }
   async function keepAwake() {
     try { if ('wakeLock' in navigator) st.wakeLock = await navigator.wakeLock.request('screen'); } catch (e) { }
@@ -215,7 +250,7 @@ function main() {
   }, 200);
 
   // ---------- API de Claude ----------
-  async function callClaude(model, content, maxTokens) {
+  async function callClaude(model, content, maxTokens, effort) {
     let res;
     try {
       res = await fetch('https://api.anthropic.com/v1/messages', {
@@ -226,7 +261,9 @@ function main() {
           'anthropic-version': '2023-06-01',
           'anthropic-dangerous-direct-browser-access': 'true',
         },
-        body: JSON.stringify({ model, max_tokens: maxTokens, messages: [{ role: 'user', content }] }),
+        body: JSON.stringify(Object.assign(
+          { model, max_tokens: maxTokens, messages: [{ role: 'user', content }] },
+          effort ? { output_config: { effort } } : {})),
       });
     } catch (e) { throw new Error('Sin conexión con la IA'); }
     let j = null;
@@ -314,7 +351,7 @@ function main() {
     render();
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const txt = await callClaude(cfg.solver, [{ type: 'text', text: solvePrompt(e) }], 1500);
+        const txt = await callClaude(cfg.solver, [{ type: 'text', text: solvePrompt(e) }], 32000, cfg.effort || undefined);
         const r = parseJSON(txt);
         let idx = e.options.findIndex(o => normLabel(o.label) === normLabel(r.correct));
         if (idx < 0) { // por si devuelve el texto en vez de la letra
@@ -372,7 +409,7 @@ function main() {
     } else if (e.status === 'error') {
       ans = `<div class="answer error" data-retry="${esc(e.id)}">⚠︎ ${esc(e.error)} — toca para reintentar</div>`;
     } else {
-      ans = `<div class="answer pending">Pensando la respuesta…</div>`;
+      ans = `<div class="answer pending">Pensando la respuesta… <span class="conf">(${esc(cfg.solver.replace('claude-', ''))}, esfuerzo ${esc(cfg.effort || 'normal')})</span></div>`;
     }
     const opts = `<ol class="opts">${e.options.map((o, k) =>
       `<li class="${e.status === 'done' && k === e.correctIdx ? 'ok' : ''}">${esc(o.label)}) ${esc(o.text)}</li>`).join('')}</ol>`;
@@ -409,6 +446,7 @@ function main() {
     $('#inKey').value = cfg.apiKey;
     $('#inReader').value = cfg.reader;
     $('#inSolver').value = cfg.solver;
+    $('#inEffort').value = cfg.effort;
     $('#settings').classList.add('open');
   }
   function closeSettings() { $('#settings').classList.remove('open'); }
@@ -417,8 +455,9 @@ function main() {
   $('#btnSaveSettings').onclick = () => {
     cfg.apiKey = $('#inKey').value.trim();
     cfg.reader = $('#inReader').value.trim() || 'claude-haiku-5-5';
-    cfg.solver = $('#inSolver').value.trim() || 'claude-sonnet-5-5';
-    LS.set('apiKey', cfg.apiKey); LS.set('reader', cfg.reader); LS.set('solver', cfg.solver);
+    cfg.solver = $('#inSolver').value.trim() || 'claude-opus-5-5';
+    cfg.effort = $('#inEffort').value;
+    LS.set('apiKey', cfg.apiKey); LS.set('reader', cfg.reader); LS.set('solver', cfg.solver); LS.set('effort', cfg.effort);
     closeSettings();
     st.readThumb = null;
     setStatus(cfg.apiKey ? 'Listo · apunta a una pregunta' : 'Falta la API key', cfg.apiKey ? 'ok' : 'err');
@@ -451,7 +490,8 @@ function main() {
       if (!cfg.apiKey) { openSettings(); setStatus('Falta la API key', 'err'); }
       else setStatus('Listo · apunta a una pregunta', 'ok');
     } catch (e) {
-      $('#startErr').textContent = 'No se pudo abrir la cámara: ' + (e.message || e.name);
+      $('#startErr').textContent = cameraErrorText(e) + ` [${(e && e.name) || 'Error'}: ${(e && e.message) || ''}]`;
+      $('#btnStart').textContent = 'Reintentar';
     }
   };
 

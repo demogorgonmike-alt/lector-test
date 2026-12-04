@@ -94,6 +94,7 @@ button.primary{background:var(--ok);color:#000} button.secondary{background:#2c2
 .sheet{background:#1c1c1e;border-radius:18px;padding:20px;width:100%;max-width:620px;max-height:100%;overflow:auto}
 .sheet h2{font-size:20px;margin-bottom:14px}
 .sheet label{display:block;font-size:13px;color:var(--muted);font-weight:600;margin-bottom:10px}
+.sheet select{display:block;width:100%;margin-top:6px;font-size:16px;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:#2c2c2e;color:#fff;-webkit-appearance:none;appearance:none}
 .sheet input{display:block;width:100%;margin-top:6px;font-size:16px;padding:11px 12px;border-radius:10px;border:1px solid var(--line);background:#2c2c2e;color:#fff}
 .hint{font-size:12px;color:var(--muted);margin:-4px 0 12px}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:12px}
