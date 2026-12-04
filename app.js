@@ -93,6 +93,17 @@ Reply with JSON only, no markdown:
 {"reasoning":"1-2 short sentences","correct":"<label of the correct option>","confidence":0.0,"difficulty":"medium","time_seconds":30,"needs_calculation":false}`;
 }
 
+const READ_AND_SOLVE_PROMPT = `This is a photo taken with a phone camera. Find every multiple-choice question in it (each one usually has 4 options labeled a/b/c/d, A/B/C/D or 1-4).
+For each question:
+- Copy the question and each option exactly as written, in their original language. Write formulas in plain text (e.g. x^2, sqrt(3), 3/4).
+- If it depends on a figure, table, graph or diagram, describe what it shows in "context"; otherwise leave "context" empty.
+- Set "complete" to false if any part of the question or of an option is cut off, blurry or unreadable, and do not answer it.
+- If it is complete, solve it carefully and choose the single correct option ("correct" = its label).
+- Also estimate, for a well-prepared student taking an exam: "difficulty" ("easy", "medium" or "hard"), "time_seconds" needed to answer it, and "needs_calculation" (true if it requires calculations, false if it is pure knowledge or reasoning).
+List the questions in reading order. Reply with JSON only, no markdown:
+{"questions":[{"question":"...","context":"","options":[{"label":"a","text":"..."}],"complete":true,"correct":"b","confidence":0.9,"difficulty":"medium","time_seconds":40,"needs_calculation":false}]}
+If there is no multiple-choice question in the photo, reply {"questions":[]}.`;
+
 if (typeof module !== 'undefined') {
   module.exports = { norm, tokens, jaccard, normLabel, parseJSON, questionKey, findSame, solvePrompt };
 }
@@ -115,8 +126,14 @@ function main() {
     reader: LS.get('reader', 'claude-haiku-5-5'),
     solver: LS.get('solver', 'claude-opus-5-5'),
     effort: LS.get('effort', 'high'),
+    provider: LS.get('provider', 'gemini'),           // 'gemini' (gratis) o 'claude' (de pago)
+    geminiKey: LS.get('geminiKey', ''),
+    geminiModel: LS.get('geminiModel', 'gemini-3.8-flash'),
     auto: LS.get('auto', '1') === '1',
   };
+  if (LS.get('cfgv3', '') !== '1') { cfg.provider = 'gemini'; LS.set('provider', 'gemini'); LS.set('cfgv3', '1'); }
+  const isGemini = () => cfg.provider === 'gemini';
+  const hasKey = () => isGemini() ? !!cfg.geminiKey : !!cfg.apiKey;
   if (LS.get('cfgv', '') !== '2') { // v2: el que razona pasa a Opus 5.5 con esfuerzo alto
     cfg.solver = 'claude-opus-5-5'; cfg.effort = 'high';
     LS.set('solver', cfg.solver); LS.set('effort', cfg.effort); LS.set('cfgv', '2');
@@ -127,7 +144,7 @@ function main() {
     lastReadAt: 0, readThumb: null, prevThumb: null, stableSince: Date.now(),
     current: [],      // lo que se ve ahora a la derecha
     cache: loadCache(), // preguntas ya respondidas
-    stream: null, wakeLock: null,
+    stream: null, wakeLock: null, backoffUntil: 0,
   };
 
   // ---------- Memoria de preguntas ----------
@@ -242,8 +259,9 @@ function main() {
     if (!cur) return;
     if (tdiff(cur, st.prevThumb) > 5) st.stableSince = now;
     st.prevThumb = cur;
-    if (!cfg.auto || st.frozen || st.reading || !cfg.apiKey) return;
-    if (now - st.lastReadAt < 1500) return;          // como mucho 1 lectura cada 1,5 s
+    if (!cfg.auto || st.frozen || st.reading || !hasKey()) return;
+    if (now < st.backoffUntil) return;               // límite gratuito alcanzado: espera
+    if (now - st.lastReadAt < (isGemini() ? 4000 : 1500)) return; // Gemini gratis: 1 lectura cada 4 s como mucho
     if (now - st.stableSince < 600) return;          // espera a que la imagen esté quieta (sin borrones)
     if (st.readThumb && tdiff(cur, st.readThumb) < 9) return; // misma escena que la última vez → no gastes
     readFrame();
@@ -280,23 +298,82 @@ function main() {
     return (j.content || []).filter(c => c.type === 'text').map(c => c.text).join('');
   }
 
+  // ---------- API de Gemini (nivel gratuito) ----------
+  async function callGemini(model, parts) {
+    let res;
+    try {
+      res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': cfg.geminiKey },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts }],
+          generationConfig: { responseMimeType: 'application/json' },
+        }),
+      });
+    } catch (e) { throw new Error('Sin conexión con la IA'); }
+    let j = null;
+    try { j = await res.json(); } catch (e) { }
+    if (!res.ok) {
+      const err = (j && j.error) || {};
+      const m = err.message || '';
+      if (res.status === 429) {
+        let wait = 30;
+        try {
+          const ri = (err.details || []).find(d => String(d['@type'] || '').includes('RetryInfo'));
+          if (ri && ri.retryDelay) wait = Math.min(600, Math.max(5, parseFloat(ri.retryDelay)));
+        } catch (e) { }
+        st.backoffUntil = Date.now() + wait * 1000;
+        if (/per ?day|PerDay|daily/i.test(m)) throw new Error('Cupo gratis de hoy agotado (se renueva a las 9:00)');
+        throw new Error(`Límite gratis por minuto · reintento en ${Math.round(wait)} s`);
+      }
+      if (res.status === 400 && /api key|API_KEY/i.test(m)) throw new Error('API key de Gemini no válida');
+      if (res.status === 403) throw new Error('La API key de Gemini no tiene permiso (revisa la key)');
+      if (res.status === 404) throw new Error('Modelo de Gemini no válido: ' + model);
+      if (res.status >= 500) throw new Error('La IA está saturada, reintentando…');
+      throw new Error(`Error ${res.status}: ${m.slice(0, 80)}`);
+    }
+    const cand = (j.candidates || [])[0];
+    const txt = cand && cand.content && (cand.content.parts || []).filter(p => p.text && !p.thought).map(p => p.text).join('');
+    if (!txt) throw new Error('Gemini no devolvió respuesta' + (cand && cand.finishReason ? ` (${cand.finishReason})` : ''));
+    return txt;
+  }
+
+  // Aplica la respuesta (venga de Gemini o de Claude) a una pregunta
+  function applyAnswer(e, r) {
+    let idx = e.options.findIndex(o => normLabel(o.label) === normLabel(r.correct));
+    if (idx < 0) { const want = norm(r.correct); idx = e.options.findIndex(o => norm(o.text) === want); }
+    if (idx < 0) return false;
+    e.correctIdx = idx;
+    e.difficulty = ['easy', 'medium', 'hard'].includes(r.difficulty) ? r.difficulty : null;
+    e.time = Number.isFinite(+r.time_seconds) && +r.time_seconds > 0 ? Math.round(+r.time_seconds) : null;
+    e.calc = typeof r.needs_calculation === 'boolean' ? r.needs_calculation : null;
+    e.confidence = typeof r.confidence === 'number' ? r.confidence : null;
+    e.status = 'done'; e.error = '';
+    return true;
+  }
+
   // ---------- Paso 1: leer la imagen ----------
   async function readFrame() {
     if (st.reading) return;
-    if (!cfg.apiKey) { openSettings(); return; }
+    if (!hasKey()) { openSettings(); return; }
     const c = grabFrame(1568);
     if (!c) return;
     st.reading = true;
     st.lastReadAt = Date.now();
     st.readThumb = thumb();
-    setStatus('Leyendo…', 'busy');
+    setStatus(isGemini() ? 'Leyendo y resolviendo…' : 'Leyendo…', 'busy');
     const t0 = performance.now();
     try {
       const b64 = c.toDataURL('image/jpeg', 0.85).split(',')[1];
-      const txt = await callClaude(cfg.reader, [
-        { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: b64 } },
-        { type: 'text', text: READ_PROMPT },
-      ], 2500);
+      const txt = isGemini()
+        ? await callGemini(cfg.geminiModel, [
+            { inline_data: { mime_type: 'image/jpeg', data: b64 } },
+            { text: READ_AND_SOLVE_PROMPT },
+          ])
+        : await callClaude(cfg.reader, [
+            { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: b64 } },
+            { type: 'text', text: READ_PROMPT },
+          ], 2500);
       const qs = (parseJSON(txt).questions || []).filter(q =>
         q && typeof q.question === 'string' && Array.isArray(q.options) && q.options.length >= 2);
 
@@ -323,7 +400,8 @@ function main() {
                 status: 'pending', hits: 1, seenAt: Date.now() };
           st.cache.unshift(e);
           visible.push(e);
-          solve(e);
+          if (raw.correct != null && applyAnswer(e, raw)) saveCache(); // Gemini ya la ha resuelto
+          else solve(e);
         }
       }
       const secs = ((performance.now() - t0) / 1000).toFixed(1);
@@ -351,20 +429,10 @@ function main() {
     render();
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
-        const txt = await callClaude(cfg.solver, [{ type: 'text', text: solvePrompt(e) }], 32000, cfg.effort || undefined);
-        const r = parseJSON(txt);
-        let idx = e.options.findIndex(o => normLabel(o.label) === normLabel(r.correct));
-        if (idx < 0) { // por si devuelve el texto en vez de la letra
-          const want = norm(r.correct);
-          idx = e.options.findIndex(o => norm(o.text) === want);
-        }
-        if (idx < 0) throw new Error('Respuesta no reconocida');
-        e.correctIdx = idx;
-        e.difficulty = ['easy', 'medium', 'hard'].includes(r.difficulty) ? r.difficulty : null;
-        e.time = Number.isFinite(+r.time_seconds) && +r.time_seconds > 0 ? Math.round(+r.time_seconds) : null;
-        e.calc = typeof r.needs_calculation === 'boolean' ? r.needs_calculation : null;
-        e.confidence = typeof r.confidence === 'number' ? r.confidence : null;
-        e.status = 'done';
+        const txt = isGemini()
+          ? await callGemini(cfg.geminiModel, [{ text: solvePrompt(e) }])
+          : await callClaude(cfg.solver, [{ type: 'text', text: solvePrompt(e) }], 32000, cfg.effort || undefined);
+        if (!applyAnswer(e, parseJSON(txt))) throw new Error('Respuesta no reconocida');
         saveCache();
         render();
         return;
@@ -409,7 +477,7 @@ function main() {
     } else if (e.status === 'error') {
       ans = `<div class="answer error" data-retry="${esc(e.id)}">⚠︎ ${esc(e.error)} — toca para reintentar</div>`;
     } else {
-      ans = `<div class="answer pending">Pensando la respuesta… <span class="conf">(${esc(cfg.solver.replace('claude-', ''))}, esfuerzo ${esc(cfg.effort || 'normal')})</span></div>`;
+      ans = `<div class="answer pending">Pensando la respuesta… <span class="conf">(${esc(isGemini() ? cfg.geminiModel : cfg.solver.replace('claude-', '') + ', esfuerzo ' + (cfg.effort || 'normal'))})</span></div>`;
     }
     const opts = `<ol class="opts">${e.options.map((o, k) =>
       `<li class="${e.status === 'done' && k === e.correctIdx ? 'ok' : ''}">${esc(o.label)}) ${esc(o.text)}</li>`).join('')}</ol>`;
@@ -443,16 +511,31 @@ function main() {
 
   // ---------- Ajustes ----------
   function openSettings() {
+    $('#inProvider').value = cfg.provider;
+    $('#inGeminiKey').value = cfg.geminiKey;
+    $('#inGeminiModel').value = cfg.geminiModel;
+    syncProviderBoxes();
     $('#inKey').value = cfg.apiKey;
     $('#inReader').value = cfg.reader;
     $('#inSolver').value = cfg.solver;
     $('#inEffort').value = cfg.effort;
     $('#settings').classList.add('open');
   }
+  function syncProviderBoxes() {
+    const g = $('#inProvider').value === 'gemini';
+    $('#geminiBox').style.display = g ? '' : 'none';
+    $('#claudeBox').style.display = g ? 'none' : '';
+  }
+  $('#inProvider').addEventListener('change', syncProviderBoxes);
   function closeSettings() { $('#settings').classList.remove('open'); }
   $('#btnSettings').onclick = openSettings;
   $('#btnCloseSettings').onclick = closeSettings;
   $('#btnSaveSettings').onclick = () => {
+    cfg.provider = $('#inProvider').value;
+    cfg.geminiKey = $('#inGeminiKey').value.trim();
+    cfg.geminiModel = $('#inGeminiModel').value.trim() || 'gemini-3.8-flash';
+    LS.set('provider', cfg.provider); LS.set('geminiKey', cfg.geminiKey); LS.set('geminiModel', cfg.geminiModel);
+    st.backoffUntil = 0;
     cfg.apiKey = $('#inKey').value.trim();
     cfg.reader = $('#inReader').value.trim() || 'claude-haiku-5-5';
     cfg.solver = $('#inSolver').value.trim() || 'claude-opus-5-5';
@@ -460,7 +543,7 @@ function main() {
     LS.set('apiKey', cfg.apiKey); LS.set('reader', cfg.reader); LS.set('solver', cfg.solver); LS.set('effort', cfg.effort);
     closeSettings();
     st.readThumb = null;
-    setStatus(cfg.apiKey ? 'Listo · apunta a una pregunta' : 'Falta la API key', cfg.apiKey ? 'ok' : 'err');
+    setStatus(hasKey() ? 'Listo · apunta a una pregunta' : 'Falta la API key', hasKey() ? 'ok' : 'err');
   };
 
   // ---------- Botones ----------
@@ -487,7 +570,7 @@ function main() {
     try {
       await startCamera();
       $('#start').style.display = 'none';
-      if (!cfg.apiKey) { openSettings(); setStatus('Falta la API key', 'err'); }
+      if (!hasKey()) { openSettings(); setStatus('Falta la API key', 'err'); }
       else setStatus('Listo · apunta a una pregunta', 'ok');
     } catch (e) {
       $('#startErr').textContent = cameraErrorText(e) + ` [${(e && e.name) || 'Error'}: ${(e && e.message) || ''}]`;

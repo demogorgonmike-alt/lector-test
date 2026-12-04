@@ -3,10 +3,11 @@
 App web para iPhone (en horizontal): a la izquierda se ve la cámara entera y a la derecha la pregunta tipo test con su respuesta razonada.
 
 ## Cómo funciona
-1. Cuando la imagen está quieta y ha cambiado, un modelo rápido (Claude Haiku) **lee** las preguntas de la foto, sin responderlas.
-2. Si una pregunta **ya está respondida**, se enseña la respuesta guardada y no se vuelve a razonar.
-3. Si es nueva, un modelo más listo (Claude Opus 5.5 con esfuerzo alto) la **razona** y elige la opción correcta.
-4. Si la cámara no se mueve, no se hacen peticiones.
+1. Cuando la imagen está quieta y ha cambiado, la app manda la foto a la IA.
+2. **Gemini (gratis, por defecto):** en una sola llamada lee las preguntas y las resuelve. Devuelve la respuesta, la dificultad, el tiempo estimado y si necesita cálculos.
+3. Si una pregunta **ya está respondida**, se enseña la respuesta guardada.
+4. Si la cámara no se mueve, no se hacen peticiones. Con Gemini gratis hay como mucho una lectura cada 4 s, y si se acaba el cupo la app espera sola.
+5. **Claude (opcional, de pago):** Haiku lee y Opus 5.5 con esfuerzo alto razona. Se elige en ⚙︎.
 
 Botones: ⚙︎ ajustes · AUTO lectura automática · ⚪ leer ahora · ❚❚ congelar imagen.
 
@@ -20,9 +21,9 @@ Botones: ⚙︎ ajustes · AUTO lectura automática · ⚪ leer ahora · ❚❚ 
 1. Abre esa dirección en **Safari**.
 2. Pulsa **Compartir → Añadir a pantalla de inicio**.
 3. Ábrela, pulsa **Iniciar cámara** y permite el acceso.
-4. En ⚙︎ pega tu **API key de Anthropic**: console.anthropic.com → API Keys. Hace falta cargar algo de saldo; pon un límite de gasto.
+4. En ⚙︎ pega tu **API key de Gemini**: aistudio.google.com → **Get API key** → **Create API key**. Es gratis y no pide tarjeta.
 
 La API key se guarda solo en tu móvil, no en GitHub.
 
-## Coste orientativo
-Cada lectura (Haiku con una foto) cuesta una fracción de céntimo. Cada pregunta nueva razonada (Sonnet) también. Las preguntas repetidas y la cámara quieta no gastan razonamiento.
+## Coste
+Con Gemini el coste es **0 €**, siempre que no vincules una cuenta de facturación al proyecto de Google. El nivel gratuito tiene límites por minuto y por día.
